@@ -158,3 +158,41 @@ visible without re-deriving them.)
   being the simpler one. `statsmodels.QuantReg` also hit its iteration limit on nearly
   every fit at this n (`IterationLimitWarning`) — another small-data symptom, not
   necessarily wrong, but a reason not to over-trust the step-up model's numbers yet.
+
+- **2026-08-30**: re-evaluated per the caveat above, now that `grd sync-activity-details
+  --all` (run in `garmin-running-data`) has backfilled real prescribed-workout matches
+  retroactively — 313/462 `prescribed_workouts` rows now have a matched
+  `source_activity_id`, up from 1 on 2026-08-13. `rp build-examples --refresh` produced
+  **621 examples, 298 prescribed / 323 actual_proxy (48% prescribed)**, a fundamentally
+  different mix from the near-0% prescribed dataset the last evaluation actually tested.
+
+  Expanding-window LOO results (`min_train_size=5`, `n=621`):
+
+  | direction | model | crossing rate | q0.1 (loss / cov) | q0.25 | q0.5 | q0.75 | q0.9 |
+  |---|---|---|---|---|---|---|---|
+  | duration→distance | baseline | 0.00% | 223.6 / 13.5% | 308.6 / 22.4% | 337.6 / 38.0% | 264.9 / 66.6% | 166.5 / 87.5% |
+  | duration→distance | quantile_regression | 18.34% | 198.9 / 18.0% | 318.4 / 34.9% | 369.4 / 53.7% | 298.6 / 74.7% | 185.2 / 88.2% |
+  | distance→duration | baseline | 0.00% | 43.0 / 11.2% | 77.4 / 31.5% | 105.6 / 56.8% | 103.2 / 77.6% | 80.2 / 86.2% |
+  | distance→duration | quantile_regression | 14.29% | 42.7 / 9.4% | 84.3 / 17.9% | 119.2 / 37.2% | 110.9 / 61.9% | 73.2 / 81.0% |
+
+  **Key finding — the two directions diverged once real prescribed data dominated**:
+  duration→distance (the direction `rrp generate --duration-minutes` actually calls)
+  got measurably *worse* across nearly every quantile versus the 2026-08-13 numbers
+  (e.g. baseline q0.5 loss 337.6 vs 258.3, q0.25 loss 308.6 vs 247.1) — exactly the
+  outcome the earlier caveat predicted: predicting distance from a *prescribed*
+  duration+target-HR is a genuinely harder task than the near-tautological "predict
+  actual distance from actual duration" the earlier eval was mostly testing. This is
+  the model getting evaluated honestly for the first time on its real intended job, not
+  a code regression. distance→duration, by contrast, barely moved (e.g. baseline q0.5
+  loss 105.6 vs 104.9) — that direction's accuracy doesn't seem to depend much on the
+  fidelity mix, plausibly because pace-given-a-known-distance is a more stable
+  relationship than pace-given-a-prescribed-duration+HR-target regardless of whether
+  the duration was actual or prescribed.
+
+  The step-up model's raw crossing rate is still meaningfully high (14–18%, plus
+  persistent `IterationLimitWarning`/`ConvergenceWarning` from `statsmodels.QuantReg`)
+  even at n=621 — the small-data instability flagged on 2026-08-13 hasn't resolved with
+  more data alone. Worth investigating directly (better solver settings, fewer
+  quantile-varying features, or accepting the baseline as more trustworthy for
+  duration→distance specifically) rather than assuming further data accumulation alone
+  fixes it.
