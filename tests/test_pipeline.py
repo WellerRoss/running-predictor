@@ -45,6 +45,7 @@ def _workout(duration_s=2520.0, hr_low=180.0, hr_high=190.0):
     return PrescribedWorkout(
         workout_id="w1",
         scheduled_date=date(2026, 8, 13),
+        pulled_date=date(2026, 8, 13),
         workout_name="Threshold",
         sport_type="running",
         estimated_duration_s=duration_s,
