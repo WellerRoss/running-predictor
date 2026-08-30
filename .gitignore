@@ -10,10 +10,14 @@ wheels/
 .venv
 
 # Secrets and local personal data (canonical data lives outside the repo in DATA_DIR,
-# but guard against anything accidentally landing here anyway)
+# but guard against anything accidentally landing here anyway). Anchored to the repo
+# root (leading slash) — a bare "data/" would also match src/running_predictor/data/,
+# the real source subpackage, silently excluding it from version control entirely
+# (a real bug found live: pipeline.py/features.py had never been committed since the
+# repo's first commit).
 .env
 *Zone.Identifier
-data/
+/data/
 *.db
 *.sqlite
 *.parquet

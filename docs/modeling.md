@@ -196,3 +196,129 @@ visible without re-deriving them.)
   quantile-varying features, or accepting the baseline as more trustworthy for
   duration→distance specifically) rather than assuming further data accumulation alone
   fixes it.
+
+- **2026-08-30, later the same day — added `elevation_gain_m`**: real
+  point-by-point data (per-sample `elevation_m`, already loaded per activity via
+  `pipeline.py`'s `_load_samples` but previously discarded right after finding a
+  GPS fix) turned into a real feature: total positive elevation change across the
+  activity. 100% real coverage across all 621 examples in this dataset (mean
+  121m, up to 1650m — real, informative variance, not degenerate). Missing (not
+  0.0) is used for any activity without real elevation readings (e.g. a
+  treadmill run), the same `*_known`-indicator pattern every other feature here
+  already uses — confirmed as a real, non-hypothetical case earlier via a
+  live sample-coverage check (~1 in 8 sampled activities had zero elevation
+  data).
+
+  **Result — roughly neutral to slightly worse, not a clear win**, evaluated
+  against the identical 2026-08-30 (morning) baseline above (same `n=621`,
+  same expanding-window LOO, only the feature set changed):
+
+  | direction | model | crossing rate | q0.1 (loss / cov) | q0.25 | q0.5 | q0.75 | q0.9 |
+  |---|---|---|---|---|---|---|---|
+  | duration→distance | baseline | 0.00% | 234.7 / 14.1% | 316.4 / 24.7% | 344.6 / 39.9% | 269.0 / 66.4% | 169.5 / 88.5% |
+  | duration→distance | quantile_regression | 20.94% | 205.8 / 19.6% | 319.5 / 36.2% | 369.5 / 54.1% | 296.8 / 73.9% | 185.8 / 86.7% |
+  | distance→duration | baseline | 0.00% | 45.0 / 9.3% | 76.4 / 27.4% | 104.1 / 49.8% | 103.1 / 72.9% | 82.6 / 86.0% |
+  | distance→duration | quantile_regression | 19.81% | 42.5 / 10.4% | 84.4 / 18.2% | 119.3 / 37.3% | 112.1 / 58.6% | 76.1 / 77.0% |
+
+  Every baseline loss got slightly *worse* (e.g. duration→distance q0.5: 344.6
+  vs 337.6). More notably, the step-up model's raw crossing rate got worse in
+  **both** directions (duration→distance 20.94% vs 18.34%; distance→duration
+  19.81% vs 14.29%) — adding a feature that doesn't carry much independent
+  signal at this `n` can destabilize an already-unstable per-quantile fit
+  rather than help it, consistent with the small-n instability already flagged
+  on 2026-08-13.
+
+  **Likely cause, worth trying before writing elevation off**: `elevation_gain_m`
+  is used here as a raw *total* (meters), which is naturally correlated with
+  `duration_s`/`distance_m` themselves — a longer run accumulates more absolute
+  climb on the same terrain almost by construction, so the model may be getting
+  a noisy, partially-redundant copy of a feature it already has, not new
+  independent information. A **grade-normalized version**
+  (`elevation_gain_m / actual_distance_m`, average grade rather than total
+  climb) would separate "this route is hilly" from "this run was long," and is
+  the natural next thing to try before concluding elevation genuinely doesn't
+  help — not built yet, a real follow-up.
+
+  Real gap this doesn't close (documented, not fixed): `predict.py`'s
+  single-query `_feature_vector()` has no route/course info for a not-yet-run
+  workout, so `elevation_gain_m`/`elevation_gain_known` are always left
+  "unknown" (0.0/0.0) at actual prediction time, identical to how
+  `recent_fitness_proxy` is already handled there. Unlike the fitness proxy,
+  there's a plausible concrete path to closing this specific gap:
+  `running-route-planner`'s own street graph already carries real edge
+  lengths, and a candidate route's elevation profile could in principle be
+  derived from it (or a DEM lookup) before the run happens — not built, real
+  future integration work across the two repos, not a same-repo fix.
+
+## Further feature-engineering / methodology ideas (brainstormed, not yet built)
+
+Prompted by the 2026-08-30 finding that `duration→distance` genuinely struggles
+once evaluated honestly on real prescribed-target data — real point-by-point
+per-sample data (`ActivitySample`: `hr`, `pace_s_per_km`, `cadence`, `power_w`,
+`elevation_m`, `distance_accum_m`, all keyed by `timestamp`) is available for
+every activity via `garmin_running_data.storage.Storage.read_samples`, and only
+`elevation_m` (above) is used for anything today.
+
+**Important framing point, worth being explicit about**: a literal
+sequence-to-sequence time-series *forecasting* model (predict the rest of a run
+from its own first K minutes) doesn't fit this repo's actual prediction task —
+`predict_distance`/`predict_duration` are queried *before* a workout starts,
+with no partial in-run trace to condition on. Any real "time series" framing
+here has to operate on the sequence of **past runs** (cross-activity, ordered by
+calendar date) or extract **per-activity summary statistics** from each run's own
+point-by-point trace to use as ordinary cross-sectional features — not condition
+a forecast on an in-progress run that, by construction, hasn't happened yet at
+query time.
+
+- **HR-pace efficiency curve per activity** (the closest real approximation to
+  the original brainstorm's "pace-at-a-given-HR" idea that `recent_fitness_proxy`'s
+  own docstring explicitly deferred as too complex for the MVP): fit a simple
+  per-activity regression of `pace_s_per_km` against `hr` across that run's own
+  samples (excluding an initial warm-up window, where HR genuinely lags pace) —
+  the fitted slope/intercept is a real, per-run fitness signal richer than the
+  current `recent_fitness_proxy`'s flat trailing-average pace, since it separates
+  "ran fast" from "ran fast at a low HR" (the latter being the real fitness
+  signal, the former conflating fitness with just how hard that particular day's
+  effort happened to be). Aggregate across the trailing window the same way
+  `recent_fitness_proxy` already does (mean of the per-activity slopes), so this
+  is additive to the existing feature, not a replacement, until it's shown to be
+  better.
+- **Reframe `recent_fitness_proxy` as a real state-space/EWMA estimate** instead
+  of a fixed 28-day trailing window average — the actually-defensible "time
+  series" angle for this repo's real prediction task (operating on the
+  cross-activity calendar sequence, not within one run). An exponentially-
+  weighted moving average (or a simple Kalman filter with a fitness "state" that
+  updates after each run) would weight recent form more smoothly than a hard
+  28-day cutoff, and naturally handles the sparse/irregular spacing between real
+  runs better than a fixed window does. Directly actionable, moderate effort —
+  worth prioritizing over the harder per-sample ideas below if the elevation
+  feature's evaluation shows real gains and more of the same general idea (richer
+  fitness signal) seems worth pursuing.
+- **Cardiac drift / within-run HR decay rate**: the rate at which HR rises over
+  a run at roughly constant pace (or conversely, pace decays at constant HR) is
+  a real, individually-variable fatigue-resistance signal — a runner whose HR
+  drifts less over a long run at a given effort likely sustains a prescribed
+  long-duration target better than one whose HR drifts a lot. Needs real care:
+  separating genuine drift from pace changes the runner chose on purpose (a
+  planned negative split, a hill) rather than fatigue — not a trivial slope fit,
+  worth scoping properly before building, not a quick win like elevation was.
+- **Pacing-strategy feature (negative/positive split ratio)**: second-half pace
+  vs. first-half pace, aggregated over the trailing window — a per-runner
+  behavioral signal (does this runner typically go out too fast and fade, or
+  hold back and finish strong) that could improve predictions for
+  longer-than-typical prescribed durations specifically, where pacing strategy
+  matters most.
+- **Weather × elevation interaction**: heat and hills probably compound (harder
+  to sustain effort on a hot, hilly route than either factor alone would
+  suggest) — a real interaction term worth trying once elevation's own
+  standalone contribution is understood from the evaluation above, not before
+  (adding an interaction term before knowing the main effect works is premature).
+- **Close the `predict.py` single-query gap** for both `recent_fitness_proxy`
+  and `elevation_gain_m`: let `predict_distance`/`predict_duration` optionally
+  accept a precomputed value for either (the caller — e.g. a future
+  `running-route-planner` integration that already has a candidate route's
+  real elevation profile, or a cron job that keeps a runner's current fitness
+  estimate up to date) instead of always treating them as unknown at query
+  time. Real, valuable, and unlike the ideas above doesn't require new feature
+  engineering — just wiring an existing computed value through an interface
+  that currently has nowhere to put it.

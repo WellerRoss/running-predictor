@@ -13,7 +13,7 @@ from running_predictor.storage import (
 )
 
 
-def _example(weather=None, weather_missing=False):
+def _example(weather=None, weather_missing=False, elevation_gain_m=None):
     return TrainingExample(
         activity_id="a1",
         start_time=datetime(2026, 8, 13, 7, 0),
@@ -26,6 +26,7 @@ def _example(weather=None, weather_missing=False):
         prescribed_target_hr_high=190.0,
         is_interval_workout=True,
         fidelity="prescribed",
+        elevation_gain_m=elevation_gain_m,
         weather=weather,
         weather_missing=weather_missing,
     )
@@ -95,6 +96,7 @@ def test_save_handles_a_late_real_value_after_many_none_rows(tmp_path: Path):
             prescribed_target_hr_high=None,
             is_interval_workout=False,
             fidelity="actual_proxy",
+            elevation_gain_m=None,
             weather=None,
             weather_missing=True,
         )

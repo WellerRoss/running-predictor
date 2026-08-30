@@ -36,6 +36,7 @@ def _example(
     prescribed_duration_s=None,
     prescribed_distance_m=None,
     is_interval_workout=False,
+    elevation_gain_m=None,
 ):
     return TrainingExample(
         activity_id="a1",
@@ -49,6 +50,7 @@ def _example(
         prescribed_target_hr_high=prescribed_target_hr_high,
         is_interval_workout=is_interval_workout,
         fidelity=fidelity,
+        elevation_gain_m=elevation_gain_m,
         weather=_weather(),
         weather_missing=False,
     )
@@ -157,7 +159,7 @@ def test_build_feature_matrix_is_leakage_safe_over_a_sorted_sequence():
 
     X, y = build_feature_matrix(examples, given="duration")
 
-    assert X.shape == (3, 8)
+    assert X.shape == (3, 10)
     assert y.shape == (3,)
     # First example has no earlier examples at all, so its fitness proxy is unknown.
     fitness_idx = 6  # position of "recent_fitness_proxy" in FEATURE_NAMES_BY_GIVEN["duration"]

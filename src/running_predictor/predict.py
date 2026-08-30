@@ -83,6 +83,14 @@ def _feature_vector(
         # value.
         "recent_fitness_proxy": 0.0,
         "recent_fitness_known": 0.0,
+        # Also left "unknown" at single-query prediction time — this interface has
+        # no candidate route/course to compute a real elevation profile from for a
+        # not-yet-run workout. Unlike recent_fitness_proxy, there's a plausible
+        # future path to closing this gap (running-route-planner's own graph
+        # already carries real edge lengths a route's elevation could be derived
+        # from), not built yet.
+        "elevation_gain_m": 0.0,
+        "elevation_gain_known": 0.0,
     }
     feature_names = FEATURE_NAMES_BY_GIVEN[given]
     return np.array([[values[name] for name in feature_names]])

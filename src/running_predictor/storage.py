@@ -26,6 +26,7 @@ def _to_row(example: TrainingExample) -> dict:
         "prescribed_target_hr_high": example.prescribed_target_hr_high,
         "is_interval_workout": example.is_interval_workout,
         "fidelity": example.fidelity,
+        "elevation_gain_m": example.elevation_gain_m,
         "weather_missing": example.weather_missing,
         "weather_lat": w.lat if w else None,
         "weather_lon": w.lon if w else None,
@@ -65,6 +66,7 @@ def _from_row(row: dict) -> TrainingExample:
         prescribed_target_hr_high=row["prescribed_target_hr_high"],
         is_interval_workout=row["is_interval_workout"],
         fidelity=row["fidelity"],
+        elevation_gain_m=row.get("elevation_gain_m"),
         weather=weather,
         weather_missing=row["weather_missing"],
     )

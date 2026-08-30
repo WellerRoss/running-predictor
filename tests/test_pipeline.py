@@ -155,3 +155,46 @@ def test_build_training_examples_end_to_end(tmp_path):
 
     assert len(examples) == 1
     assert examples[0].fidelity == "prescribed"
+
+
+def _samples_with_elevation(elevations):
+    return [
+        ActivitySample(
+            activity_id="a1",
+            timestamp=datetime(2026, 8, 13, 7, i),
+            lat=29.5,
+            lon=-95.5,
+            elevation_m=e,
+        )
+        for i, e in enumerate(elevations)
+    ]
+
+
+def test_elevation_gain_sums_only_positive_deltas():
+    example = build_training_example(
+        _activity(), _samples_with_elevation([10.0, 15.0, 12.0, 20.0]), _workout(), _weather_ok
+    )
+
+    assert example is not None
+    # +5 (10->15), -3 ignored (15->12), +8 (12->20) -> 13.0 total gain.
+    assert example.elevation_gain_m == 13.0
+
+
+def test_elevation_gain_is_none_not_zero_when_data_is_missing():
+    # A treadmill run (or a device without a barometric altimeter) has no real
+    # elevation readings — that's a different fact from "a genuinely flat run,"
+    # and must not be silently conflated with 0.0 gain.
+    example = build_training_example(_activity(), _samples_with_gps(), _workout(), _weather_ok)
+
+    assert example is not None
+    assert example.elevation_gain_m is None
+
+
+def test_elevation_gain_is_none_with_only_one_real_reading():
+    samples = _samples_with_elevation([10.0]) + [
+        ActivitySample(activity_id="a1", timestamp=datetime(2026, 8, 13, 7, 1), lat=29.5, lon=-95.5)
+    ]
+    example = build_training_example(_activity(), samples, _workout(), _weather_ok)
+
+    assert example is not None
+    assert example.elevation_gain_m is None
