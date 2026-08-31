@@ -38,6 +38,26 @@ output interface clean and stable.
    per-second GPS samples (confirmed present across the real backfilled dataset) are the
    raw material for this — no new ingestion needed, just a segment-matching layer over
    existing `ActivitySample` data.
+2b. **Semantic regions/zones over a backend spatial grid** (added 2026-08-30,
+   from a real brainstorming session — see `running-route-planner/docs/
+   local_running_graph.md`'s "Regions and gates" section for the fuller data-model
+   treatment): a hard architectural split between backend representation and
+   user-facing concept. Internally, exploration/novelty state can live on a
+   grid/hex-cell layer (cheap, uniform, easy to compute over) — but the user should
+   never have to think in cells. The user-facing layer is named, human-meaningful
+   regions (neighborhoods, subdivisions, parks, trail systems), each mapping to a
+   set of backend cells/segments, editable/redefinable independently of the
+   underlying map representation. Route generation should be able to constrain by
+   region: stay entirely within region A, use only regions A+B, exclude region C,
+   prefer routes that enter a new region. **Region gates/chokepoints** are a
+   related first-class concept worth building alongside regions, not after: some
+   neighboring areas connect through only one or two practical pedestrian access
+   points (the only sidewalk link between two subdivisions, a bridge, a marked
+   crossing, a trail entrance) — model a gate as a specialized `Transition` (see
+   the Local Running Graph doc's existing Transition object) that additionally
+   carries accessibility/inconvenience/safety/confidence, since a gate is exactly
+   where a hard constraint (impassable) or a large soft cost (unpleasant but legal)
+   is most likely to live.
 3. **Shade, cheapest-first**: tree-canopy coverage (or another open spatial dataset) as
    a proxy before anything involving building footprints + sun position, before
    anything involving LiDAR/actual shadow casting. Each step is a real, separate
@@ -46,23 +66,79 @@ output interface clean and stable.
    `conservative_estimate`, size a base route to that length, then design optional
    add-on loops, cutoffs, branches, or a skippable final neighborhood loop so prediction
    error doesn't strand the runner short or force an awkward early finish.
-5. **Workout-aware constraints**: hard constraints vs. soft preferences vs.
-   context-dependent weights (not hard-coded per-workout-type recipes). Recovery/easy:
-   smooth surfaces, shade, low traffic, few intersections. Threshold/tempo: long
-   uninterrupted stretches, few stoplights. Intervals: enough uninterrupted distance/time
-   per rep (a 6×3-minute workout shouldn't route through a dense intersection cluster
-   mid-rep). Hills: intentionally seek grades. Fartlek: can tolerate/benefit from varied
-   terrain.
-6. **Multiple candidate routes / personas**: Conservative, Balanced, Efficient,
-   Explorer, Comfort, Workout — a Pareto frontier or diverse candidate set, not one
-   "optimal" route. Store the concept even before all personas are implemented.
-7. **"Shroud of War" exploration mode**: the route engine may compute a full route
-   internally; what's *shown* to the user in the hidden region is a separate, smaller
-   thing — an entry point, an exploration budget ("~1.8 miles / 20 minutes before the
-   rendezvous point"), and a rendezvous point, with the actual path deliberately
-   withheld. Post-run GPS reveals what was actually explored. Exploration states: never
-   explored, explored historically, explored recently, hidden again after enough time,
-   partial grid discovery.
+5. **Workout-aware constraints**, refined 2026-08-30 into three explicit tiers (not
+   just "hard vs. soft" — a real third category, run-specific preference, was missing
+   from the original framing):
+   - **Hard constraints** (filtered out of the graph *before* optimization runs, so
+     the search never even considers them a valid route component — never as a
+     soft-scored-down option): never cross a highway, never use a known
+     unsafe/non-pedestrian edge, never use a topologically-impossible sidewalk
+     transition.
+   - **Soft constraints** (real costs the optimizer weighs, can be overridden by
+     other route quality): strongly avoid unpleasant crossings, strongly avoid
+     retracing (see the new retrace-tracking item below), prefer continuous
+     sidewalks.
+   - **Run-specific preferences** (set per query, not per install): exploratory vs.
+     familiar, preferred regions today, avoid a region today, prioritize novelty vs.
+     efficiency. This tier is *why* regions (above) need to be a route-search input,
+     not just a map annotation.
+
+   Recovery/easy workouts still want smooth surfaces, shade, low traffic, few
+   intersections; threshold/tempo wants long uninterrupted stretches, few
+   stoplights; intervals need enough uninterrupted distance/time per rep; hills
+   intentionally seek grade; fartlek tolerates/benefits from varied terrain — but
+   all of that is now understood as *soft* weighting, layered on top of the hard
+   filter, not a single flat priority list.
+5b. **Intra-run retrace/overlap as a first-class, controllable metric** (added
+   2026-08-30): `running-route-planner`'s `Route.retrace_pct` already tracks the
+   fraction of a route spent re-walking edges also used on the other leg — the
+   brainstorm's ask is to make this a real, tunable dimension rather than just a
+   reported-but-unranked-on fact (already flagged as the natural first scoring
+   objective in that repo's own `models.py`). Specifically: track it by real
+   underlying pedestrian segment (not just "does the geometry cross itself"),
+   support a real range of tolerance (hard no-retrace, strongly avoid, tolerate a
+   small amount, allow freely), and consider explicitly permitting more overlap
+   near the start/end of a run (leaving/returning to a fixed start point often
+   forces some) while penalizing it more heavily mid-route. Useful both as an
+   optimization objective and as a user-facing advanced-control slider (see item 6
+   below). Track alongside `retrace_pct`: number of distinct repeated segments,
+   longest single repeated stretch.
+6. **Multiple candidate routes / personas**, refined 2026-08-30 with an explicit
+   two-tier control model: Conservative, Balanced, Efficient, Explorer, Comfort,
+   Workout — a Pareto frontier or diverse candidate set, not one "optimal" route.
+   Store the concept even before all personas are implemented. The real refinement:
+   distinguish **algorithmic/advanced controls** (retrace tolerance, hard vs. soft
+   constraint strictness, safety strictness, allowable crossing types — set once,
+   rarely touched) from **run-intent controls** (familiar↔exploratory,
+   comfort↔novelty, efficient↔adventurous, stay-local↔explore-farther — adjusted per
+   run). The UI should favor presets/personas that bundle sensible defaults for both
+   tiers, with fine-grained sliders available but not surfaced by default.
+7. **"Shroud of War" exploration mode**, expanded 2026-08-30 with a concrete first
+   version and a richer state model from the same brainstorming session: the route
+   engine may compute a full route internally; what's *shown* to the user in the
+   hidden region is a separate, smaller thing — an entry point, an exploration
+   budget ("~1.8 miles / 20 minutes before the rendezvous point"), and a rendezvous
+   point, with the actual path deliberately withheld. Post-run GPS reveals what was
+   actually explored.
+
+   A basic first version doesn't need sophisticated mechanics: divide space into
+   cells (the same backend grid regions sit on top of, per item 2b), mark cells
+   visited from completed Garmin GPS traces, store last-visited timestamps, render
+   unexplored/stale cells with a fog overlay. The goal of v1 is just a map that
+   *feels alive*, not a full game system. Exploration state should be continuous,
+   not binary: never visited → recently visited → familiar → fading/stale →
+   effectively re-fogged after long enough. Once this state exists, route
+   generation can use it directly as an objective: maximize newly-uncovered cells,
+   maximize stale/faded cells revisited, favor unfamiliar segments, or deliberately
+   stay within familiar territory — which is the concrete mechanism behind the
+   familiar↔exploratory run-intent control in item 6.
+
+   This exploration/visit state is the same underlying data a broader
+   "place-memory" model would need (first/last visited, visit count, familiarity,
+   recency, confidence) — see `running-predictor/docs/gamification.md`'s "Memory as
+   the shared primitive" section for the fuller architectural framing of that idea,
+   which spans both route generation (this repo's concern) and the reward/discovery
+   layer (that repo's concern, and ultimately `life-gamification-engine`'s).
 8. **Learned route preferences**: which suggested route gets picked, which get
    rejected, where the user deviates, which segments are repeatedly preferred/avoided.
    Simple preference weighting/logging is enough to start — no ML required initially.
