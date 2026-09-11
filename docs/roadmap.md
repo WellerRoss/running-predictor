@@ -86,6 +86,25 @@ before it's fully implemented — the current `PredictionModel` Protocol's array
 out design and `predict_distance`/`predict_duration`'s symmetric structure are early
 steps toward this, not the finished thing.
 
+**First concrete instance, flagged 2026-09-11 (not scoped or built)**: a genuine third
+direction, distinct from both functions that exist today. `predict_distance`/
+`predict_duration` both take `target_hr` as an optional *input* feature; the user wants
+the inverse — **distance + a goal/desired duration as fixed inputs, target HR (or an
+HR range/plan) as the solved-for output** — "generate an HR plan for a run based on
+distance and goal time." Real user framing: this will likely grow to factor in weather
+too (a hot/humid forecast should shift the recommended HR plan down for the same
+distance/goal-time pair), and "might be the task that ends up being best solved by some
+sort of simulation approach" rather than a third quantile-regression direction bolted
+onto the current model — i.e. this may be the concrete first real client of the
+Mechanistic simulation engine section directly below, not a fourth `PredictionModel`
+direction. Not scoped further than this paragraph; a real design pass (single HR value
+vs. a pacing plan with phases, how it composes with `conservative_estimate`'s existing
+asymmetric-risk framing, whether it needs the simulation engine or a simpler first cut
+suffices) is future work, done in `running-predictor` since that's where this
+capability belongs (target-HR-from-distance-and-duration is a prediction/planning
+question, not a routing one) even though the request itself came up while working on
+`running-route-planner`.
+
 ### Mechanistic simulation engine
 
 Eventually represent, explicitly: pace, heart-rate response, cardiac drift, run/walk
